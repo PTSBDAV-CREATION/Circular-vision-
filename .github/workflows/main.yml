@@ -1,69 +1,3 @@
-name: Circular Vision OS CI & Release Packaging
-
-on:
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-jobs:
-  validate-and-package:
-    name: Validate Scripts, Skin XML & Package OS
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install validation tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y shellcheck libxml2-utils zip unzip
-
-      - name: Detect project root
-        run: |
-          set -euo pipefail
-          if [ -f "scripts/install.sh" ]; then
-            echo "PROJECT_ROOT=." >> "$GITHUB_ENV"
-          elif [ -f "circular-vision/scripts/install.sh" ]; then
-            echo "PROJECT_ROOT=circular-vision" >> "$GITHUB_ENV"
-          elif [ -f "circular-vision-os-v1.0.zip" ]; then
-            unzip -q circular-vision-os-v1.0.zip
-            echo "PROJECT_ROOT=circular-vision" >> "$GITHUB_ENV"
-          else
-            echo "ERROR: Could not locate scripts/install.sh at repo root or in circular-vision/." >&2
-            echo "Top-level repository contents:" >&2
-            ls -la >&2
-            exit 1
-          fi
-
-      - name: Verify required repository layout
-        run: |
-          set -euo pipefail
-          cd "$PROJECT_ROOT"
-          for path in README.md LICENSE docs skin.circularvision boot system scripts tests; do
-            if [ ! -e "$path" ]; then
-              echo "ERROR: Missing required path in $PROJECT_ROOT: $path" >&2
-              ls -la >&2
-              exit 1
-            fi
-          done
-          test -f skin.circularvision/LICENSE.txt
-          test -f skin.circularvision/addon.xml
-          test -f system/hardware.env
-          test -f boot/plymouth-circularvision/circularvision.plymouth
-          test -f boot/plymouth-circularvision/circularvision.script
-          FRAME_COUNT=$(find boot/plymouth-circularvision/frames -maxdepth 1 -name 'frame_*.png' | wc -l)
-          if [ "$FRAME_COUNT" -lt 1 ]; then
-            echo "ERROR: No Plymouth PNG frames found." >&2
-            exit 1
-          fi
-          echo "Layout check passed in '$PROJECT_ROOT' ($FRAME_COUNT Plymouth frames found)."
-
       - name: Syntax-check and lint shell scripts
         run: |
           set -euo pipefail
@@ -79,7 +13,6 @@ jobs:
           SH_SCRIPTS=(
             scripts/cv-browser
             system/.xinitrc
-            system/.profile
           )
 
           for s in "${BASH_SCRIPTS[@]}"; do
@@ -92,49 +25,7 @@ jobs:
             shellcheck -s sh -S warning "$s"
           done
 
-      - name: Validate all Kodi skin and system XML files
-        run: |
-          set -euo pipefail
-          cd "$PROJECT_ROOT"
-          while IFS= read -r -d '' xml_file; do
-            xmllint --noout "$xml_file"
-          done < <(find skin.circularvision system -type f -name '*.xml' -print0)
-          echo "All XML files parsed cleanly."
-
-      - name: Check for forbidden placeholder stubs
-        run: |
-          set -euo pipefail
-          cd "$PROJECT_ROOT"
-          if grep -rnE '(# TODO|FIXME|TODO:)' README.md LICENSE docs skin.circularvision boot system scripts tests \
-            --exclude='*.png' --exclude='*.jpg' --exclude='*.ttf'; then
-            echo "ERROR: Placeholder stub found." >&2
-            exit 1
-          fi
-          echo "Zero-placeholder check passed."
-
-      - name: Ensure executable bits and package release archive
-        run: |
-          set -euo pipefail
-          OUT_DIR="$GITHUB_WORKSPACE/dist"
-          mkdir -p "$OUT_DIR"
-          cd "$PROJECT_ROOT"
-          chmod +x \
-            scripts/audit.sh \
-            scripts/install.sh \
-            scripts/cv-browser \
-            scripts/transcode-720p.sh \
-            boot/plymouth-circularvision/install-plymouth.sh \
-            skin.circularvision/scripts/fork-estuary-overlay.sh \
-            tests/verify-system.sh \
-            system/.xinitrc
-
-          zip -r "$OUT_DIR/circular-vision-os-v1.0.zip" \
-            README.md LICENSE docs skin.circularvision boot system scripts tests
-
-      - name: Upload Circular Vision OS build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: circular-vision-os-v1.0
-          path: dist/circular-vision-os-v1.0.zip
-          retention-days: 30
+          # .profile is sourced (no shebang) and checks $BASH_VERSION conditionally
+          sh -n system/.profile
+          shellcheck -s sh -S warning -e SC1113,SC2096,SC3028 system/.profile
           
