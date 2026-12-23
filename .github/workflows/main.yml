@@ -22,14 +22,33 @@ jobs:
       - name: Install validation tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y shellcheck libxml2-utils zip
+          sudo apt-get install -y shellcheck libxml2-utils zip unzip
+
+      - name: Detect project root
+        run: |
+          set -euo pipefail
+          if [ -f "scripts/install.sh" ]; then
+            echo "PROJECT_ROOT=." >> "$GITHUB_ENV"
+          elif [ -f "circular-vision/scripts/install.sh" ]; then
+            echo "PROJECT_ROOT=circular-vision" >> "$GITHUB_ENV"
+          elif [ -f "circular-vision-os-v1.0.zip" ]; then
+            unzip -q circular-vision-os-v1.0.zip
+            echo "PROJECT_ROOT=circular-vision" >> "$GITHUB_ENV"
+          else
+            echo "ERROR: Could not locate scripts/install.sh at repo root or in circular-vision/." >&2
+            echo "Top-level repository contents:" >&2
+            ls -la >&2
+            exit 1
+          fi
 
       - name: Verify required repository layout
         run: |
           set -euo pipefail
+          cd "$PROJECT_ROOT"
           for path in README.md LICENSE docs skin.circularvision boot system scripts tests; do
             if [ ! -e "$path" ]; then
-              echo "ERROR: Missing required top-level path: $path" >&2
+              echo "ERROR: Missing required path in $PROJECT_ROOT: $path" >&2
+              ls -la >&2
               exit 1
             fi
           done
@@ -43,11 +62,12 @@ jobs:
             echo "ERROR: No Plymouth PNG frames found." >&2
             exit 1
           fi
-          echo "Layout check passed ($FRAME_COUNT Plymouth frames found)."
+          echo "Layout check passed in '$PROJECT_ROOT' ($FRAME_COUNT Plymouth frames found)."
 
       - name: Syntax-check and lint shell scripts
         run: |
           set -euo pipefail
+          cd "$PROJECT_ROOT"
           BASH_SCRIPTS=(
             scripts/audit.sh
             scripts/install.sh
@@ -75,6 +95,7 @@ jobs:
       - name: Validate all Kodi skin and system XML files
         run: |
           set -euo pipefail
+          cd "$PROJECT_ROOT"
           while IFS= read -r -d '' xml_file; do
             xmllint --noout "$xml_file"
           done < <(find skin.circularvision system -type f -name '*.xml' -print0)
@@ -83,6 +104,7 @@ jobs:
       - name: Check for forbidden placeholder stubs
         run: |
           set -euo pipefail
+          cd "$PROJECT_ROOT"
           if grep -rnE '(# TODO|FIXME|TODO:)' README.md LICENSE docs skin.circularvision boot system scripts tests \
             --exclude='*.png' --exclude='*.jpg' --exclude='*.ttf'; then
             echo "ERROR: Placeholder stub found." >&2
@@ -93,6 +115,9 @@ jobs:
       - name: Ensure executable bits and package release archive
         run: |
           set -euo pipefail
+          OUT_DIR="$GITHUB_WORKSPACE/dist"
+          mkdir -p "$OUT_DIR"
+          cd "$PROJECT_ROOT"
           chmod +x \
             scripts/audit.sh \
             scripts/install.sh \
@@ -103,8 +128,7 @@ jobs:
             tests/verify-system.sh \
             system/.xinitrc
 
-          mkdir -p dist
-          zip -r dist/circular-vision-os-v1.0.zip \
+          zip -r "$OUT_DIR/circular-vision-os-v1.0.zip" \
             README.md LICENSE docs skin.circularvision boot system scripts tests
 
       - name: Upload Circular Vision OS build artifact
